@@ -53,7 +53,7 @@ logging.basicConfig(
 def grab_frame() -> Image.Image:
     r = requests.get(GO2RTC_URL, timeout=10)
     r.raise_for_status()
-    return Image.open(io.BytesIO(r.content)).rotate(-90, expand=True)
+    return Image.open(io.BytesIO(r.content)).rotate(90, expand=True)
 
 
 def read_power_kw(img: Image.Image) -> float:
