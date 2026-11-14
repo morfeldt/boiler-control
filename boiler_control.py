@@ -210,7 +210,7 @@ def write_schedule_file(
     lines = [
         f"# Schedule generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"# Occupancy: {occupancy} | Outside: {outside_str} | "
-        f"Peak: {monthly_peak_kw:.1f} kW | Win: {peak_window_peak_kw:.1f} kW | {sensor_note}{away_note}",
+        f"Peak: {monthly_peak_kw:.1f} kW ({peak_window_peak_kw:.1f} kW) | {sensor_note}{away_note}",
         f"# Off quarters: {off_count}/{len(chrono)} (target {OFF_QUARTERS_TARGET})",
         f"# {bar}",
         "time,price_sek_per_kwh,scheduled,actual",
@@ -661,15 +661,11 @@ def apply_furnace_correction(state: dict, now: datetime) -> None:
         for log_key in ("monthly_kw_log", "peak_window_kw_log"):
             log = state.get(log_key, {})
             if prev_key in log:
-                old_kw = log[prev_key]
                 log[prev_key] = prev_kw
-                if abs(prev_kw - old_kw) > 1.0:
-                    logging.info(
-                        f"Furnace correction {prev_key}: "
-                        f"{old_kw:.1f} kW → {prev_kw:.1f} kW (actual)"
-                    )
+        return prev_kw
     except Exception:
         pass
+    return None
 
 
 # ── Thermal mass calibration (data capture) ──────────────────────────────────
@@ -1225,7 +1221,7 @@ def main() -> None:
     else:
         power_kw = 9.0 if boiler_on else 0.0
         set_boiler(boiler_on)
-    apply_furnace_correction(state, now)
+    prev_quarter_actual_kw = apply_furnace_correction(state, now)
     monthly_peak_kw, peak_window_peak_kw = record_power_draw(state, now, power_kw, in_peak_window=peak)
 
     # 10. Record actual, write schedule file, save state
@@ -1249,11 +1245,13 @@ def main() -> None:
         f"{indoor_temp:.1f}°C (read {indoor_time.strftime('%H:%M')})"
         if indoor_temp is not None else "n/a (stale)"
     )
+    power_str = f"{prev_quarter_actual_kw:.2f} kW" if prev_quarter_actual_kw is not None else "n/a"
     logging.info(
         f"Mode: {occupancy} | "
         f"Indoor: {indoor_str} | Outside: {outside_str} | "
         f"Boiler: {boiler_str} | Feed: {feed_str} | "
-        f"{price:.3f} SEK/kWh | Peak: {monthly_peak_kw:.1f} kW | Winter peak: {peak_window_peak_kw:.1f} kW | "
+        f"{price:.3f} SEK/kWh | Peak: {monthly_peak_kw:.1f} kW ({peak_window_peak_kw:.1f} kW) | "
+        f"Power: {power_str} | "
         f"Boiler: {'ON ' if boiler_on else 'OFF'} ({', '.join(reasons)})"
     )
 

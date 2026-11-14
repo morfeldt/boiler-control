@@ -132,11 +132,11 @@ LANG=en_US.UTF-8 tail -3 /home/boiler/boiler/boiler.log
 
 Expected log output:
 ```
-2026-01-15 03:00  Mode: home | Indoor: 18.5°C | Outside: -2.1°C | Boiler: 72.3°C | Feed: 45.1°C | 0.312 SEK/kWh | Peak: 2.1 kW | Winter peak: 0.0 kW | Boiler: OFF (scheduled off (expensive period))
-2026-01-15 08:15  Mode: home | Indoor: 18.2°C | Outside: -1.4°C | Boiler: 66.1°C | Feed: 38.2°C | 1.854 SEK/kWh | Peak: 2.1 kW | Winter peak: 0.9 kW | Boiler: OFF (peak window — holding off (boiler 66.1°C ≥ 65.0°C))
-2026-01-15 09:00  Mode: home | Indoor: 17.9°C | Outside: -0.8°C | Boiler: 58.3°C | Feed: 32.4°C | 2.102 SEK/kWh | Peak: 2.1 kW | Winter peak: 1.6 kW | Boiler: ON  (peak window slow reheat 58.3°C < 65.0°C, 10% duty)
-2026-01-15 02:00  Mode: home | Indoor: 17.4°C | Outside: -3.2°C | Boiler: 57.1°C | Feed: 30.2°C | 0.218 SEK/kWh | Peak: 2.1 kW | Winter peak: 1.6 kW | Boiler: ON  (slow reheat 57.1°C < 65.0°C, 31% duty)
-2026-01-15 04:00  Mode: away | Indoor: 11.2°C (read 03:55) | Outside: 3.1°C | Boiler: 52.3°C | Feed: 28.1°C | 0.310 SEK/kWh | Peak: 2.1 kW | Winter peak: 1.6 kW | Boiler: OFF (away frost protection active — scheduled off (expensive period))
+2026-01-15 03:00  Mode: home | Indoor: 18.5°C | Outside: -2.1°C | Boiler: 72.3°C | Feed: 45.1°C | 0.312 SEK/kWh | Peak: 2.1 kW (0.0 kW) | Power: 0.00 kW | Boiler: OFF (scheduled off (expensive period))
+2026-01-15 08:15  Mode: home | Indoor: 18.2°C | Outside: -1.4°C | Boiler: 66.1°C | Feed: 38.2°C | 1.854 SEK/kWh | Peak: 2.1 kW (0.9 kW) | Power: 0.00 kW | Boiler: OFF (peak window — holding off (boiler 66.1°C ≥ 65.0°C))
+2026-01-15 09:00  Mode: home | Indoor: 17.9°C | Outside: -0.8°C | Boiler: 58.3°C | Feed: 32.4°C | 2.102 SEK/kWh | Peak: 2.1 kW (1.6 kW) | Power: 0.21 kW | Boiler: ON  (peak window slow reheat 58.3°C < 65.0°C, 10% duty)
+2026-01-15 02:00  Mode: home | Indoor: 17.4°C | Outside: -3.2°C | Boiler: 57.1°C | Feed: 30.2°C | 0.218 SEK/kWh | Peak: 2.1 kW (1.6 kW) | Power: 0.74 kW | Boiler: ON  (slow reheat 57.1°C < 65.0°C, 31% duty)
+2026-01-15 04:00  Mode: away | Indoor: 11.2°C (read 03:55) | Outside: 3.1°C | Boiler: 52.3°C | Feed: 28.1°C | 0.310 SEK/kWh | Peak: 2.1 kW (1.6 kW) | Power: n/a | Boiler: OFF (away frost protection active — scheduled off (expensive period))
 ```
 
 ### 6. Add to cron
@@ -449,7 +449,7 @@ Degerfors Energi's effekttariff has two components:
 - **Högbelastningsavgift** — 40 kr/kW/month (Nov–Mar only), based on
   the single worst hourly average during weekday 07:00–19:00.
 
-The script tracks two separate monthly peaks, both shown in every log line:
+The script tracks two separate monthly peaks, shown as `Peak: X.X kW (Y.Y kW)` in every log line (winter peak in parentheses) and in the schedule file header. The `Power:` field shows the actual previous-quarter average draw measured by the furnace LED monitor.
 
 | Metric | Covers | Drives |
 |---|---|---|
