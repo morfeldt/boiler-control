@@ -53,7 +53,8 @@ from config import (
     CLOUD_AUTH_KEY, CLOUD_SERVER, HT_DEVICE_ID,
     DS18B20_INDOOR_INDEX, DS18B20_BOILER_INDEX, DS18B20_FEED_INDEX,
     DS18B20_BOILER_OFFSET,
-    SLOW_REHEAT_TRIGGER_C, SLOW_REHEAT_MIN_C, SLOW_REHEAT_DUTY, SLOW_REHEAT_DUTY_FILE,
+    SLOW_REHEAT_TRIGGER_C, SLOW_REHEAT_MIN_C, AWAY_BOILER_FLOOR_C,
+    SLOW_REHEAT_DUTY, SLOW_REHEAT_DUTY_FILE,
     SLOW_REHEAT_DUTY_STEPS, SLOW_REHEAT_MIN_DUTY, BOOST_DURATION_HOURS,
     FEED_DUTY_MIN_C, FEED_DUTY_MAX_C,
     FORCE_EMERGENCY_FILE,
@@ -1060,52 +1061,66 @@ def main() -> None:
                 boiler_on = True
                 reasons.append(f"frost guard ({indoor_temp:.1f}°C < {FROST_GUARD_C}°C)")
 
-            elif peak and (
-                not boiler_temp_available or corrected_boiler_temp >= SLOW_REHEAT_TRIGGER_C
-            ):
-                # Peak tariff window and boiler not dangerously cold: hold off
-                boiler_on = False
-                temp_info = (
-                    "no sensor"
-                    if not boiler_temp_available
-                    else f"boiler {corrected_boiler_temp:.1f}°C ≥ {SLOW_REHEAT_TRIGGER_C}°C"
-                )
-                reasons.append(f"peak window — holding off ({temp_info})")
+            elif not boiler_temp_available:
+                # No boiler sensor: fall back to the price schedule, holding off
+                # during the peak window.
+                if peak:
+                    boiler_on = False
+                    reasons.append("peak window — holding off (no sensor)")
+                else:
+                    boiler_on = not scheduled_off
+                    reasons.append(
+                        "scheduled off (expensive period)" if scheduled_off else "normal operation"
+                    )
 
-            elif boiler_temp_available and corrected_boiler_temp < SLOW_REHEAT_MIN_C:
-                # Boiler very cold. If indoor is still safe, use slow reheat to avoid
-                # peak power waste. Only go full emergency if indoor is also critically low.
+            elif corrected_boiler_temp >= SLOW_REHEAT_TRIGGER_C:
+                # Warm enough for frost protection — coast regardless of the price
+                # schedule. No reason to push toward the thermostat while away; a
+                # hotter tank just bleeds more standby loss through the expensive hours.
+                boiler_on = False
+                reasons.append(
+                    f"boiler warm enough — holding off "
+                    f"({corrected_boiler_temp:.1f}°C ≥ {SLOW_REHEAT_TRIGGER_C}°C)"
+                )
+
+            elif corrected_boiler_temp < AWAY_BOILER_FLOOR_C:
+                # Boiler genuinely cold — reheat regardless of price. Full emergency
+                # only if indoor is also dropping; otherwise an indoor-safe slow reheat.
                 if indoor_temp < AWAY_WINTER_ACTIVATE_INDOOR_C:
                     boiler_on = True
                     emergency  = True
                     reasons.append(
                         f"boiler temp emergency "
-                        f"({corrected_boiler_temp:.1f}°C < {SLOW_REHEAT_MIN_C}°C)"
+                        f"({corrected_boiler_temp:.1f}°C < {AWAY_BOILER_FLOOR_C}°C)"
                     )
                 else:
                     boiler_on   = True
                     slow_reheat = True
                     reasons.append(
                         f"slow reheat — indoor safe, boiler cold "
-                        f"({corrected_boiler_temp:.1f}°C < {SLOW_REHEAT_MIN_C}°C)"
+                        f"({corrected_boiler_temp:.1f}°C < {AWAY_BOILER_FLOOR_C}°C)"
                     )
-
-            elif boiler_temp_available and corrected_boiler_temp < SLOW_REHEAT_TRIGGER_C:
-                if not scheduled_off:
-                    boiler_on   = True
-                    slow_reheat = True
-                    reasons.append(
-                        f"slow reheat ({corrected_boiler_temp:.1f}°C < {SLOW_REHEAT_TRIGGER_C}°C)"
-                    )
-                else:
-                    boiler_on = False
-                    reasons.append("scheduled off (expensive period)")
 
             else:
-                boiler_on = not scheduled_off
-                reasons.append(
-                    "scheduled off (expensive period)" if scheduled_off else "normal operation"
-                )
+                # Boiler between AWAY_BOILER_FLOOR_C and SLOW_REHEAT_TRIGGER_C:
+                # reheat only during cheaper (non-scheduled-off) quarters, and hold
+                # off during the peak window. Lets the tank coast through the
+                # expensive hours instead of clawing back to a fixed floor. Duty
+                # scales with price rank so the cheapest quarters do the most work.
+                if peak:
+                    boiler_on = False
+                    reasons.append(f"peak window — holding off ({corrected_boiler_temp:.1f}°C)")
+                elif scheduled_off:
+                    boiler_on = False
+                    reasons.append("scheduled off (expensive period)")
+                else:
+                    boiler_on   = True
+                    slow_reheat = True
+                    reheat_duty = slow_reheat_duty
+                    reasons.append(
+                        f"slow reheat ({corrected_boiler_temp:.1f}°C < {SLOW_REHEAT_TRIGGER_C}°C, "
+                        f"{reheat_duty:.0%} duty)"
+                    )
 
             reasons = [f"away frost protection active — {r}" for r in reasons]
 

@@ -422,9 +422,28 @@ emergency spikes at expensive prices: a 10% draw (~0.9 kW average) during
 an expensive quarter costs far less than a full 9 kW spike a few quarters
 later once the boiler dips below `SLOW_REHEAT_MIN_C`.
 
-**Slow reheat in away mode** (frost protection) keeps the original
-scheduled-off gate — overnight cheap slots are sufficient when nobody is
-home using hot water.
+**Slow reheat in away mode** (frost protection) uses a lower, cheaper
+band than home mode. While away nobody draws hot water, so the tank only
+needs to stay warm enough to keep the house above frost — it is allowed
+to coast much further before reheating, and reheats are concentrated in
+the cheapest quarters:
+
+| Boiler temp | Behaviour |
+|---|---|
+| ≥ 65°C (`SLOW_REHEAT_TRIGGER_C`) | Hold off and coast — no thermostat push while away |
+| 40–65°C | Reheat **only** during cheap (non-scheduled-off), non-peak quarters, at price-scaled duty; coast otherwise |
+| < 40°C (`AWAY_BOILER_FLOOR_C`) | Forced reheat regardless of price — indoor-safe slow reheat, or emergency full power if indoor is also below `AWAY_WINTER_ACTIVATE_INDOOR_C` |
+| indoor < `FROST_GUARD_C` | Emergency full power (frost guard, overrides all of the above) |
+
+Because the boiler is a heat store nobody is drawing from, holding it at
+the home-mode 55°C floor through expensive quarters just bled standby
+loss. Letting it coast down to `AWAY_BOILER_FLOOR_C` (40°C) — the feed
+temperature never exceeds ~40°C anyway — and reheating only during cheap
+quarters shifts that unavoidable energy to the cheapest hours. If the
+house itself actually starts to drop, the frost guard and the indoor-safe
+emergency branch take over. The away→home transition reheats the tank to
+65°C+ a day ahead of arrival, which handles Legionella pasteurisation
+before anyone uses the water.
 
 **Slow reheat** uses the Shelly's native `toggle_after` parameter:
 the relay turns ON, the Pi sets a timer for `duty × 900` seconds
@@ -706,7 +725,11 @@ ceiling to 100% for 2 h — useful for getting extra heat during a stay.
 - `SLOW_REHEAT_TRIGGER_C` — raise to start slow-reheating at a higher
   temperature; lower to let the boiler coast further before intervening.
 - `SLOW_REHEAT_MIN_C` — raise if you want emergency mode to kick in
-  sooner; lower to trust slow reheat further down.
+  sooner; lower to trust slow reheat further down. **Home mode only.**
+- `AWAY_BOILER_FLOOR_C` — the away-mode floor (default 40°C). Below it the
+  boiler reheats regardless of price; above it (up to `SLOW_REHEAT_TRIGGER_C`)
+  it reheats only during cheap quarters and otherwise coasts. Raise for a
+  warmer tank while away; lower to let it coast further and save more.
 - `SLOW_REHEAT_DUTY` — the max duty (used for the cheapest quarters and
   as the monthly reset value); raise to heat faster during cheap periods.
 - `SLOW_REHEAT_MIN_DUTY` — the min duty (used for the most expensive

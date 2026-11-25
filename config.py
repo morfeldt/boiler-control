@@ -52,6 +52,13 @@ DS18B20_BOILER_OFFSET = 0.0  # °C added to raw DS18B20 boiler reading, offsetti
 # range for extended periods.
 SLOW_REHEAT_TRIGGER_C  = 65.0         # Below this, price-scaled slow reheat (home mode always)
 SLOW_REHEAT_MIN_C      = 55.0         # Below this, emergency full-power (except during away→home transition)
+AWAY_BOILER_FLOOR_C    = 40.0         # Away frost-protection floor (home mode uses SLOW_REHEAT_MIN_C instead).
+                                       # While away nobody draws hot water, so the tank only needs to stay warm
+                                       # enough to keep the house above frost — the feed never exceeds ~40°C.
+                                       # Below this → forced reheat regardless of price (indoor-safe slow reheat,
+                                       # or emergency full power if indoor is also dropping). Between this and
+                                       # SLOW_REHEAT_TRIGGER_C the tank reheats only during cheap quarters; at or
+                                       # above SLOW_REHEAT_TRIGGER_C it holds off and coasts (no thermostat push).
 SLOW_REHEAT_DUTY       = 0.33         # Max duty (cheapest quarters); also the monthly reset value
 SLOW_REHEAT_MIN_DUTY   = 0.10         # Min duty (most expensive quarters) in price-scaled slow reheat
 SLOW_REHEAT_DUTY_STEPS = [0.50, 0.67, 1.00]  # Steps cycled through by --increment-duty (Apple Home switch)
