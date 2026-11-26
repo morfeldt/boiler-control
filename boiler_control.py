@@ -355,10 +355,18 @@ def get_indoor_temp(
 
 # ── Outside temperature (Open-Meteo API) ──────────────────────────────────────
 
-def get_outside_temp() -> float | None:
+def get_outside_temp(state: dict, now: datetime) -> tuple[float | None, datetime | None]:
     """
     Fetches current outside temperature from Open-Meteo API (free, no API key).
     Used for Away mode frost protection and logged in Home mode for context.
+
+    On success, caches the reading in state. On a fetch failure (Open-Meteo
+    returns intermittent 503s), falls back to the last cached value so the frost
+    logic keeps a usable number through transient outages instead of dropping to
+    None. Returns (temp, cached_at): cached_at is None when the value is fresh, or
+    the timestamp of the cached reading when falling back. The transient-outage
+    warning is suppressed to DEBUG when a cache is available — the cached-at stamp
+    in the decision line already signals the fallback.
     """
     try:
         r = requests.get(
@@ -372,10 +380,20 @@ def get_outside_temp() -> float | None:
             timeout=10,
         )
         r.raise_for_status()
-        return float(r.json()["current"]["temperature_2m"])
+        temp = float(r.json()["current"]["temperature_2m"])
+        state["outside_temp_cache"] = {"temp": temp, "time": now.isoformat()}
+        return temp, None
     except Exception as e:
-        logging.warning(f"Could not fetch outside temperature: {e}")
-        return None
+        cache = state.get("outside_temp_cache")
+        if cache:
+            cached_at = datetime.fromisoformat(cache["time"])
+            logging.debug(
+                f"Outside temp fetch failed ({e}); using cached "
+                f"{cache['temp']:.1f}°C from {cached_at:%H:%M}"
+            )
+            return cache["temp"], cached_at
+        logging.warning(f"Could not fetch outside temperature (no cache available): {e}")
+        return None, None
 
 
 # ── Occupancy ─────────────────────────────────────────────────────────────────
@@ -988,7 +1006,7 @@ def main() -> None:
 
     # 5. Fetch outside temperature — used for Away mode frost protection,
     #    also logged in Home mode for context alongside feed temperature.
-    outside_temp = get_outside_temp()
+    outside_temp, outside_cached_at = get_outside_temp(state, now)
 
     # 6. Fetch spot prices and build schedule
     try:
@@ -1253,7 +1271,13 @@ def main() -> None:
     # 11. Log the decision
     boiler_str  = f"{corrected_boiler_temp:.1f}°C" if boiler_temp_available else "n/a"
     feed_str    = f"{raw_feed:.1f}°C"              if raw_feed is not None   else "n/a"
-    outside_str = f"{outside_temp:.1f}°C"          if outside_temp is not None else "n/a"
+    outside_str = (
+        "n/a"
+        if outside_temp is None
+        else f"{outside_temp:.1f}°C (cached {outside_cached_at:%H:%M})"
+        if outside_cached_at is not None
+        else f"{outside_temp:.1f}°C"
+    )
     indoor_str  = (
         f"{indoor_temp:.1f}°C"
         if indoor_fresh else

@@ -20,7 +20,7 @@ import io
 import json
 import logging
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import requests
@@ -33,6 +33,14 @@ LOG_FILE     = "/home/boiler/boiler/furnace_monitor.log"
 SAMPLE_SECS  = 30
 LED_RADIUS   = 6
 ON_THRESHOLD = 150
+# Roll each quarter over ~1 min early. boiler_control reads this file at the top
+# of the quarter (cron :00/:15/:30/:45) and takes the just-completed quarter from
+# prev_quarter_*. Without the lookahead the rollover (which fires on the first
+# sample of the new quarter) lands a few seconds *after* that read, so prev_*
+# still holds the quarter-before-last — a 30 min lag. The lookahead must exceed
+# one sample interval so a sample always crosses the boundary before :00; the
+# resulting ~1 min window drift is immaterial for quarter averages / peak tracking.
+QUARTER_LOOKAHEAD_SECS = 60
 
 # (label, center_x, center_y, kW) — ordered highest to lowest so the first
 # lit LED found wins (boiler steps: only one element active at a time).
@@ -89,7 +97,7 @@ def main() -> None:
             now      = datetime.now()
             img      = grab_frame()
             power_kw = read_power_kw(img)
-            qkey     = quarter_key(now)
+            qkey     = quarter_key(now + timedelta(seconds=QUARTER_LOOKAHEAD_SECS))
 
             state = load_state()
 
