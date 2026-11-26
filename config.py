@@ -52,7 +52,7 @@ DS18B20_BOILER_OFFSET = 0.0  # °C added to raw DS18B20 boiler reading, offsetti
 # range for extended periods.
 SLOW_REHEAT_TRIGGER_C  = 65.0         # Below this, price-scaled slow reheat (home mode always)
 SLOW_REHEAT_MIN_C      = 55.0         # Below this, emergency full-power (except during away→home transition)
-AWAY_BOILER_FLOOR_C    = 35.0         # Away frost-protection floor (home mode uses SLOW_REHEAT_MIN_C instead).
+AWAY_BOILER_FLOOR_C    = 30.0         # Away frost-protection floor (home mode uses SLOW_REHEAT_MIN_C instead).
                                        # While away nobody draws hot water, so the tank only needs to stay warm
                                        # enough to keep the house above frost — the feed never exceeds ~40°C.
                                        # Below this → forced reheat regardless of price (indoor-safe slow reheat,
