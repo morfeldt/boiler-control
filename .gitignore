@@ -1,5 +1,6 @@
 local.py
 .DS_Store
+thermal_model/
 
 # Python bytecode
 __pycache__/

@@ -601,58 +601,76 @@ def get_effective_duty(state: dict, now: datetime) -> float:
     return SLOW_REHEAT_DUTY
 
 
-def compute_monthly_peak_kw(log: dict) -> float:
+def compute_monthly_peak_kw(log: dict, exclude_key: str | None = None) -> float:
     """
     Returns the worst clock-hour average power draw from the monthly log.
     Each entry maps a quarter-hour timestamp → kW drawn that quarter.
     Unfilled quarter slots count as 0 kW, so the average is always / 4.
+    exclude_key skips one quarter (the current, not-yet-measured one).
     """
     hourly: dict[str, float] = {}
     for ts, kw in log.items():
+        if ts == exclude_key:
+            continue
         hour = ts[:13]   # "2026-10-27T14"
         hourly[hour] = hourly.get(hour, 0.0) + kw
     return max((total / 4 for total in hourly.values()), default=0.0)
 
 
+def power_quarter_key(now: datetime) -> str:
+    """Quarter-hour key used in the kW logs, e.g. "2026-10-27T14:45"."""
+    return now.strftime("%Y-%m-%dT%H:") + f"{(now.minute // 15) * 15:02d}"
+
+
+def roll_power_logs(state: dict, now: datetime) -> None:
+    """
+    Starts fresh kW logs when the month changes. Both logs roll at the first
+    run of the month, regardless of whether we are inside the tariff window.
+    """
+    month_str = now.strftime("%Y-%m")
+    for log_key in ("monthly_kw_log", "peak_window_kw_log"):
+        if state.get(f"{log_key}_month") != month_str:
+            state[log_key]             = {}
+            state[f"{log_key}_month"] = month_str
+
+
+def refresh_settled_peaks(state: dict, now: datetime) -> tuple[float, float]:
+    """
+    Recomputes both monthly peaks from settled quarters only, i.e. excluding
+    the current quarter whose entry is a duty-based estimate until the furnace
+    correction overwrites it next run. Settled peaks never decrease within a
+    month. Stores and returns (monthly_peak_kw, peak_window_peak_kw).
+
+    monthly_peak_kw     — worst clock-hour average across all hours this month
+                          (drives effektavgift, 50 kr/kW)
+    peak_window_peak_kw — worst clock-hour average during Nov–Mar weekday 07:00–19:00
+                          (drives högbelastningsavgift, 40 kr/kW)
+    """
+    current = power_quarter_key(now)
+    monthly_peak_kw     = compute_monthly_peak_kw(state.get("monthly_kw_log", {}), current)
+    peak_window_peak_kw = compute_monthly_peak_kw(state.get("peak_window_kw_log", {}), current)
+    state["monthly_peak_kw"]     = monthly_peak_kw
+    state["peak_window_peak_kw"] = peak_window_peak_kw
+    return monthly_peak_kw, peak_window_peak_kw
+
+
 def record_power_draw(
     state: dict, now: datetime, power_kw: float, in_peak_window: bool
-) -> tuple[float, float]:
+) -> None:
     """
-    Logs this quarter's estimated grid draw. Returns (monthly_peak_kw, peak_window_peak_kw).
-
-    monthly_peak_kw    — worst clock-hour average across all hours this month
-                         (drives effektavgift, 50 kr/kW)
-    peak_window_peak_kw — worst clock-hour average during Nov–Mar weekday 07:00–19:00
-                         (drives högbelastningsavgift, 40 kr/kW); only updated in-window
+    Logs this quarter's estimated grid draw (duty × 9 kW). The estimate is
+    replaced by the measured value via apply_furnace_correction next run, and
+    is excluded from the settled peaks until then.
     """
-    month_str   = now.strftime("%Y-%m")
-    quarter_key = now.strftime("%Y-%m-%dT%H:") + f"{(now.minute // 15) * 15:02d}"
-
-    # All-hours log (effektavgift)
-    if state.get("monthly_kw_log_month") != month_str:
-        state["monthly_kw_log"]       = {}
-        state["monthly_kw_log_month"] = month_str
+    quarter_key = power_quarter_key(now)
     state["monthly_kw_log"][quarter_key] = power_kw
-    monthly_peak_kw = compute_monthly_peak_kw(state["monthly_kw_log"])
-    state["monthly_peak_kw"] = monthly_peak_kw
-
-    # Peak-window log (högbelastningsavgift — only written during the tariff window)
     if in_peak_window:
-        if state.get("peak_window_kw_log_month") != month_str:
-            state["peak_window_kw_log"]       = {}
-            state["peak_window_kw_log_month"] = month_str
         state["peak_window_kw_log"][quarter_key] = power_kw
-        peak_window_peak_kw = compute_monthly_peak_kw(state["peak_window_kw_log"])
-        state["peak_window_peak_kw"] = peak_window_peak_kw
-    else:
-        peak_window_peak_kw = state.get("peak_window_peak_kw", 0.0)
-
-    return monthly_peak_kw, peak_window_peak_kw
 
 
 # ── Furnace LED monitor integration ──────────────────────────────────────────
 
-def apply_furnace_correction(state: dict, now: datetime) -> None:
+def apply_furnace_correction(state: dict, now: datetime) -> float | None:
     """
     Retroactively corrects the previous quarter's kW entry in the monthly log
     with the actual measured draw from furnace_monitor.py.
@@ -926,6 +944,12 @@ def main() -> None:
         state["actuals"]      = {}
         state["actuals_date"] = today_str
 
+    # 1b. Settle last quarter's power with the furnace measurement, then compute
+    #     the settled monthly peaks before any decision reads them.
+    roll_power_logs(state, now)
+    prev_quarter_actual_kw = apply_furnace_correction(state, now)
+    monthly_peak_kw, peak_window_peak_kw = refresh_settled_peaks(state, now)
+
     # 2. Expire duty boost if the two-hour window has passed, then compute effective duty.
     if "duty_boost_expiry" in state:
         if now.timestamp() >= state["duty_boost_expiry"]:
@@ -942,12 +966,10 @@ def main() -> None:
             state.pop("duty_override_month", None)
 
     effective_duty  = get_effective_duty(state, now)
-    monthly_peak_kw = state.get("monthly_peak_kw", 0.0)
     auto_duty       = min(1.0, monthly_peak_kw / 9.0)
     if auto_duty > effective_duty:
         effective_duty = auto_duty
 
-    peak_window_peak_kw        = state.get("peak_window_peak_kw", 0.0)
     peak_window_effective_duty = max(SLOW_REHEAT_MIN_DUTY, min(1.0, peak_window_peak_kw / 9.0))
 
     # 3. Read all three DS18B20 sensors from Shelly Add-on
@@ -1254,8 +1276,7 @@ def main() -> None:
     else:
         power_kw = 9.0 if boiler_on else 0.0
         set_boiler(boiler_on)
-    prev_quarter_actual_kw = apply_furnace_correction(state, now)
-    monthly_peak_kw, peak_window_peak_kw = record_power_draw(state, now, power_kw, in_peak_window=peak)
+    record_power_draw(state, now, power_kw, in_peak_window=peak)
 
     # 10. Record actual, write schedule file, save state
     state.setdefault("actuals", {})[current_key] = "ON" if boiler_on else "OFF"
@@ -1285,12 +1306,16 @@ def main() -> None:
         if indoor_temp is not None else "n/a (stale)"
     )
     power_str = f"{prev_quarter_actual_kw:.2f} kW" if prev_quarter_actual_kw is not None else "n/a"
+    peak_str  = (
+        f"peak {monthly_peak_kw:.1f} / {peak_window_peak_kw:.1f} kW"
+        if peak else f"peak {monthly_peak_kw:.1f} kW"
+    )
     logging.info(
         f"Mode: {occupancy} | "
         f"Indoor: {indoor_str} | Outside: {outside_str} | "
         f"Boiler: {boiler_str} | Feed: {feed_str} | "
-        f"{price:.3f} SEK/kWh | Peak: {monthly_peak_kw:.1f} kW ({peak_window_peak_kw:.1f} kW) | "
-        f"Power: {power_str} | "
+        f"{price:.3f} SEK/kWh | "
+        f"Power: {power_str} ({peak_str}) | "
         f"Boiler: {'ON ' if boiler_on else 'OFF'} ({', '.join(reasons)})"
     )
 
