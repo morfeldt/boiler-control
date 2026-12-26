@@ -24,7 +24,8 @@ from pathlib import Path
 from PIL import Image, ImageDraw
 
 from furnace_monitor import (LEDS, LED_RADIUS, ON_THRESHOLD, ALIGN_MIN_SCORE,
-                             align, grab_frame, load_state)
+                             LIGHT_ON_MIN_LUMA, align, grab_frame, load_state,
+                             scene_luma)
 
 ZOOM     = 8
 ZOOM_PAD = 60  # pixels of context around the LED cluster (pre-zoom)
@@ -44,8 +45,14 @@ def main() -> None:
     img = grab_frame().convert("RGB")
     print(f"Frame size (rotated): {img.size}")
 
-    offset = tuple(load_state().get("led_offset", (0, 0)))
+    luma = scene_luma(img)
+    print(f"Scene brightness {luma:.0f} -> light {'ON' if luma > LIGHT_ON_MIN_LUMA else 'off'}"
+          f" (threshold {LIGHT_ON_MIN_LUMA})")
+    state  = load_state()
+    offset = tuple(state.get("led_offset", (0, 0)))
     print(f"Stored LED offset: {offset}")
+    if state.get("led_alert"):
+        print(f"Active LED alert: {state['led_alert']}")
     new_offset, best, cur = align(img, offset)
     print(f"Alignment search: score here {cur:.0f}, best {best:.0f} (min {ALIGN_MIN_SCORE})"
           + (f" -> would move to {new_offset}" if new_offset != offset else " -> keep offset"))

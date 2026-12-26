@@ -48,6 +48,7 @@ boiler/
 ├── local.example.py        ← Template for local.py
 ├── boiler_control.py       ← Main Pi script (runs every 15 min via cron)
 ├── furnace_monitor.py      ← Furnace LED monitor daemon (reads actual power draw via camera)
+├── furnace_snapshot.py     ← Debug helper: annotated camera frame of the LED regions (→ /tmp)
 ├── shelly_watchdog.js      ← Watchdog script to install on the Shelly G3 Plus 1
 ├── heartbeat.php           ← Upload to your web server (receives Pi pings)
 ├── watchdog.php            ← Upload to your web server (run via cPanel cron)
@@ -230,8 +231,31 @@ sudo ln -s /var/lib/homebridge/node_modules/@homebridge-plugins/homebridge-camer
 
 **LED calibration** — the three heating element indicators (2.25 / 4.5 / 9 kW)
 are hard-coded in `furnace_monitor.py` as pixel coordinates in the -90°-rotated
-camera frame. These are calibrated for a specific camera position; if you move
-the camera, recalibrate by running the helper script in the source comments.
+camera frame. Small camera bumps (±60 px) are corrected automatically: every
+5 minutes, with the basement light on, the monitor searches for the three-dot
+LED pattern and stores the shift as `led_offset` in `furnace_power.json`
+(logged as `LED offset ... -> ...`). Requires numpy (`sudo apt install python3-numpy`).
+For a larger move or a rotation, recalibrate the coordinates by hand.
+
+`furnace_snapshot.py` grabs a frame, marks the sampled LED regions (green = read
+as ON) and prints what the alignment search sees. Output goes to `/tmp`:
+
+```bash
+python3 furnace_snapshot.py                          # on the Pi
+scp '<pi>:/tmp/furnace_snapshot_*.jpg' .             # on your computer (keep the quotes)
+```
+
+**Health alerts** — emailed through the web server watchdog (step 8): the Pi
+sends active alerts with its heartbeat, `heartbeat.php` stores them in
+`alert.txt`, and `watchdog.php` emails once when an alert appears, daily while
+it lasts, and once when it clears. Alerts:
+- LED pattern not found for ~15 min with the basement light on (camera moved/blocked)
+- 0 kW measured for 2 h of quarters in which the boiler was commanded ON below
+  `SLOW_REHEAT_TRIGGER_C` (camera moved in the dark, overheat cutout, fuse)
+- No fresh furnace data for 2 h (service stopped, camera/go2rtc offline)
+
+Thresholds: `NO_POWER_ALERT_QUARTERS` and `FURNACE_STALE_ALERT_QUARTERS` in
+`config.py`; the LED-search ones at the top of `furnace_monitor.py`.
 
 **Install as a systemd service:**
 

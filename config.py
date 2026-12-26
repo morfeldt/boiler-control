@@ -102,6 +102,16 @@ FORCE_EMERGENCY_FILE = "/home/boiler/boiler/force_emergency.txt"  # Created by -
 FURNACE_POWER_FILE   = "/home/boiler/boiler/furnace_power.json"   # Written by furnace_monitor.py
 THERMAL_CALIB_LOG    = "/home/boiler/boiler/thermal_calib.log"    # Thermal mass calibration data
 
+# --- Health alerts (emailed via the server heartbeat → watchdog.php) ---
+# No power: quarters in a row where the boiler was commanded ON with the tank
+# below SLOW_REHEAT_TRIGGER_C (well under the furnace thermostat's ~73°C, so it
+# must draw) but the camera measured 0 kW. Catches a moved/blocked camera in the
+# dark, a tripped overheat cutout or a blown fuse. 8 ≈ 2 h of expected heating.
+NO_POWER_ALERT_QUARTERS      = 8
+# Furnace data stale: quarters in a row without fresh furnace_monitor data
+# (service stopped, camera/go2rtc offline). 8 ≈ 2 h.
+FURNACE_STALE_ALERT_QUARTERS = 8
+
 # --- Site-specific settings (IPs, credentials, location) ---
 # Imported from local.py which is gitignored and stays on the Pi.
 from local import (

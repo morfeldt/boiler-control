@@ -65,6 +65,7 @@ from config import (
     AWAY_WINTER_ACTIVATE_OUTSIDE_C, AWAY_WINTER_DEACTIVATE_OUTSIDE_C,
     SERVER_HEARTBEAT_URL, SERVER_HEARTBEAT_TOKEN,
     STATE_FILE, LOG_FILE, SCHEDULE_FILE, FURNACE_POWER_FILE, THERMAL_CALIB_LOG,
+    NO_POWER_ALERT_QUARTERS, FURNACE_STALE_ALERT_QUARTERS,
 )
 
 logging.basicConfig(
@@ -505,16 +506,18 @@ def write_shelly_heartbeat() -> None:
         logging.warning(f"Could not write Shelly KVS heartbeat: {e}")
 
 
-def ping_server() -> None:
+def ping_server(alerts: list[str]) -> None:
     """
     Sends a keep-alive ping to the web server so the cPanel cron watchdog
     can detect if the Pi goes down and send an email alert.
+    Also carries the current health alerts (empty string = all clear); the
+    watchdog emails when an alert appears, daily while it lasts, and when it clears.
     Notification-only — failures never affect boiler control.
     """
     try:
         r = requests.get(
             SERVER_HEARTBEAT_URL,
-            params={"token": SERVER_HEARTBEAT_TOKEN},
+            params={"token": SERVER_HEARTBEAT_TOKEN, "alert": "\n".join(alerts)},
             timeout=5,
         )
         if r.status_code != 200:
@@ -703,6 +706,73 @@ def apply_furnace_correction(state: dict, now: datetime) -> float | None:
     except Exception:
         pass
     return None
+
+
+def update_health_alerts(state: dict, now: datetime) -> list[str]:
+    """
+    Power-measurement health checks, run once per quarter. Returns the active
+    alert texts (stable wording, so the watchdog doesn't re-send on every ping).
+
+    - LED alert raised by furnace_monitor (pattern not found with light on).
+    - Furnace data stale for FURNACE_STALE_ALERT_QUARTERS quarters in a row.
+    - No power for NO_POWER_ALERT_QUARTERS measured quarters in a row in which
+      power was expected (state["power_expect"], written at the end of the
+      previous run). Any measured draw > 0 resets the count.
+    """
+    alerts: list[str] = []
+    furnace = None
+    try:
+        furnace = json.loads(Path(FURNACE_POWER_FILE).read_text())
+        age = (now - datetime.fromisoformat(furnace["current_time"])).total_seconds()
+        if age > 120:
+            furnace = None
+    except Exception:
+        furnace = None
+
+    # Stale furnace data
+    if furnace is None:
+        state["furnace_stale_quarters"] = state.get("furnace_stale_quarters", 0) + 1
+        state.setdefault("furnace_stale_since", now.strftime("%Y-%m-%d %H:%M"))
+    else:
+        state["furnace_stale_quarters"] = 0
+        state.pop("furnace_stale_since", None)
+    if state["furnace_stale_quarters"] >= FURNACE_STALE_ALERT_QUARTERS:
+        alerts.append(
+            f"Furnace monitor: no fresh power data since {state['furnace_stale_since']}. "
+            "Is the furnace-monitor service running and the camera online?"
+        )
+
+    if furnace is not None:
+        if furnace.get("led_alert"):
+            alerts.append(furnace["led_alert"])
+
+        # No power when expected — count each measured quarter once
+        prev_key = furnace.get("prev_quarter_key")
+        prev_kw  = furnace.get("prev_quarter_avg_kw")
+        if prev_key and prev_kw is not None and prev_key != state.get("no_power_last_key"):
+            state["no_power_last_key"] = prev_key
+            expect = state.get("power_expect", {})
+            if prev_kw > 0:
+                state["no_power_quarters"] = 0
+                state.pop("no_power_since", None)
+            elif expect.get("key") == prev_key and expect.get("expect"):
+                state["no_power_quarters"] = state.get("no_power_quarters", 0) + 1
+                state.setdefault("no_power_since", prev_key.replace("T", " "))
+    if state.get("no_power_quarters", 0) >= NO_POWER_ALERT_QUARTERS:
+        alerts.append(
+            f"Furnace: 0 kW measured since {state['no_power_since']} although the boiler "
+            f"was commanded ON below {SLOW_REHEAT_TRIGGER_C:.0f}°C. Camera moved in the dark, "
+            "furnace overheat cutout tripped, or a fuse?"
+        )
+
+    if alerts != state.get("active_alerts", []):
+        if alerts:
+            for a in alerts:
+                logging.warning(f"ALERT: {a}")
+        else:
+            logging.info("Health alerts cleared")
+        state["active_alerts"] = alerts
+    return alerts
 
 
 # ── Thermal mass calibration (data capture) ──────────────────────────────────
@@ -949,6 +1019,7 @@ def main() -> None:
     roll_power_logs(state, now)
     prev_quarter_actual_kw = apply_furnace_correction(state, now)
     monthly_peak_kw, peak_window_peak_kw = refresh_settled_peaks(state, now)
+    alerts = update_health_alerts(state, now)
 
     # 2. Expire duty boost if the two-hour window has passed, then compute effective duty.
     if "duty_boost_expiry" in state:
@@ -1062,7 +1133,7 @@ def main() -> None:
 
     # Write heartbeats — Pi is alive and running normally
     write_shelly_heartbeat()
-    ping_server()
+    ping_server(alerts)
 
     # 7. Get indoor temperature
     indoor_temp, indoor_time, indoor_fresh = get_indoor_temp(raw_indoor, state, now)
@@ -1277,6 +1348,13 @@ def main() -> None:
         power_kw = 9.0 if boiler_on else 0.0
         set_boiler(boiler_on)
     record_power_draw(state, now, power_kw, in_peak_window=peak)
+    # Whether the furnace must draw this quarter: commanded ON and the tank well
+    # below its own thermostat. Checked against the measurement next run.
+    state["power_expect"] = {
+        "key":    power_quarter_key(now),
+        "expect": power_kw > 0 and boiler_temp_available
+                  and corrected_boiler_temp < SLOW_REHEAT_TRIGGER_C,
+    }
 
     # 10. Record actual, write schedule file, save state
     state.setdefault("actuals", {})[current_key] = "ON" if boiler_on else "OFF"

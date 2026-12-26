@@ -9,7 +9,8 @@
  *   /usr/local/bin/php /home/YOUR_CPANEL_USERNAME/public_html/boiler/watchdog.php
  *
  * cPanel will email the output to your account address whenever the
- * script produces any output — i.e. only when the Pi is silent.
+ * script produces any output — i.e. when the Pi is silent, or when the Pi
+ * reports a health alert (see the alert section at the bottom).
  * No output = no email = everything is fine.
  *
  * NOTE: This is a notification-only watchdog. The actual boiler
@@ -42,6 +43,30 @@ if ($age > WATCHDOG_TIMEOUT) {
     echo "\n";
     echo "If there was a known internet outage, this alert can be safely ignored.\n";
     exit(1);
+}
+
+// ── Health alerts relayed by the Pi (see heartbeat.php) ──────────────────────
+// Email once when an alert appears or changes, then a daily reminder while it
+// lasts, and once when it clears. alert_sent.json remembers what was sent.
+define("ALERT_FILE",      __DIR__ . "/alert.txt");
+define("ALERT_SENT_FILE", __DIR__ . "/alert_sent.json");
+define("ALERT_REMIND",    24 * 3600);
+
+$alert = file_exists(ALERT_FILE) ? trim(file_get_contents(ALERT_FILE)) : "";
+$sent  = file_exists(ALERT_SENT_FILE) ? json_decode(file_get_contents(ALERT_SENT_FILE), true) : null;
+
+if ($alert !== "") {
+    $changed = !$sent || $sent["text"] !== $alert;
+    if ($changed || time() - $sent["time"] >= ALERT_REMIND) {
+        echo ($changed ? "ALERT" : "REMINDER (still active)") . " from the boiler controller:\n\n";
+        echo $alert . "\n\n";
+        echo "Check with: python3 furnace_snapshot.py  (on the Pi)\n";
+        file_put_contents(ALERT_SENT_FILE, json_encode(["text" => $alert, "time" => time()]));
+    }
+} elseif ($sent) {
+    echo "RESOLVED: the boiler controller's alert has cleared.\n\n";
+    echo "Was: " . $sent["text"] . "\n";
+    unlink(ALERT_SENT_FILE);
 }
 
 // No output = no email from cPanel cron

@@ -25,6 +25,11 @@ offset (relative to LEDS below) is stored in FURNACE_POWER_FILE as led_offset
 and only changes when the match is strong (light on); in the dark the panel is
 invisible and the last offset is kept — nobody bumps it with the light off.
 Tested on 2026-12-26 frames: true position scores ~25, best false match ~7–17.
+
+LED alert: if the pattern can't be found ALIGN_FAIL_ALERT_COUNT searches in a
+row while the light is on (frame median luma > LIGHT_ON_MIN_LUMA; measured 92
+light on vs 6 light off), led_alert is set in FURNACE_POWER_FILE. boiler_control
+forwards it with its server heartbeat, and the server watchdog emails it.
 """
 
 import io
@@ -69,6 +74,8 @@ ALIGN_SEARCH_PX  = 60   # search ± this many px around the current offset
 ALIGN_MIN_SCORE  = 15   # weakest dark dot must be this much darker than its surroundings
 ALIGN_MARGIN     = 5    # new offset must beat the current one by this much (no jitter)
 LIT_MIN_LUMA     = 170  # a lit LED's core is saturated (pink-white), not just red
+LIGHT_ON_MIN_LUMA      = 40  # frame median luma: basement light on ≈ 92, off ≈ 6
+ALIGN_FAIL_ALERT_COUNT = 3   # consecutive lit-scene search failures before alerting (~15 min)
 
 # Dot detector geometry: a 3x3-ish core vs. a ring split into 8 sectors. A dark
 # dot must be darker than *every* sector, which rejects edges and lines (an edge
@@ -157,6 +164,34 @@ def align(img: Image.Image, offset: tuple[int, int]) -> tuple[tuple[int, int], f
     return offset, best, cur
 
 
+def scene_luma(img: Image.Image) -> float:
+    """Median brightness of the frame — tells whether the basement light is on."""
+    return float(np.median(np.asarray(img.convert("L").reduce(4))))
+
+
+def update_led_alert(state: dict, now: datetime, light_on: bool, score: float) -> None:
+    """Track consecutive failed searches in a lit scene; set/clear state["led_alert"].
+    In the dark the panel is invisible, so a dark search says nothing either way."""
+    if not light_on:
+        return
+    if score >= ALIGN_MIN_SCORE:
+        if state.get("led_alert"):
+            logging.warning("LED pattern found again — alert cleared")
+        state["align_fail_count"] = 0
+        state.pop("align_fail_since", None)
+        state.pop("led_alert", None)
+        return
+    state["align_fail_count"] = state.get("align_fail_count", 0) + 1
+    state.setdefault("align_fail_since", now.strftime("%Y-%m-%d %H:%M"))
+    if state["align_fail_count"] >= ALIGN_FAIL_ALERT_COUNT and not state.get("led_alert"):
+        state["led_alert"] = (
+            "Furnace camera: LED pattern not found with the basement light on "
+            f"(since {state['align_fail_since']}). Camera moved or blocked? "
+            "Power readings are unreliable until fixed."
+        )
+        logging.warning(state["led_alert"])
+
+
 def quarter_key(dt: datetime) -> str:
     return dt.strftime("%Y-%m-%dT%H:") + f"{(dt.minute // 15) * 15:02d}"
 
@@ -187,6 +222,8 @@ def main() -> None:
                 last_align = time.monotonic()
                 try:
                     new_offset, best, cur = align(img, offset)
+                    light_on = scene_luma(img) > LIGHT_ON_MIN_LUMA
+                    update_led_alert(state, now, light_on, best)
                     if new_offset != offset:
                         logging.warning(
                             f"LED offset {offset} -> {new_offset} "
