@@ -7,6 +7,10 @@ the sampled LED regions on it, and prints the average RGB of each region.
 
   green box = read as ON (R > ON_THRESHOLD), red box = read as OFF
 
+Boxes are drawn where the monitor currently samples: LEDS + the led_offset
+stored in the furnace state file. It also runs the auto-alignment search on
+this frame and prints what it would do (it does not change the stored offset).
+
 Outputs (default dir: /tmp):
   furnace_snapshot_full.jpg  — whole rotated frame with annotations
   furnace_snapshot_zoom.jpg  — 8x zoom around the LED cluster
@@ -19,7 +23,8 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
-from furnace_monitor import LEDS, LED_RADIUS, ON_THRESHOLD, grab_frame
+from furnace_monitor import (LEDS, LED_RADIUS, ON_THRESHOLD, ALIGN_MIN_SCORE,
+                             align, grab_frame, load_state)
 
 ZOOM     = 8
 ZOOM_PAD = 60  # pixels of context around the LED cluster (pre-zoom)
@@ -39,15 +44,22 @@ def main() -> None:
     img = grab_frame().convert("RGB")
     print(f"Frame size (rotated): {img.size}")
 
+    offset = tuple(load_state().get("led_offset", (0, 0)))
+    print(f"Stored LED offset: {offset}")
+    new_offset, best, cur = align(img, offset)
+    print(f"Alignment search: score here {cur:.0f}, best {best:.0f} (min {ALIGN_MIN_SCORE})"
+          + (f" -> would move to {new_offset}" if new_offset != offset else " -> keep offset"))
+
+    leds = [(label, cx + offset[0], cy + offset[1], kw) for label, cx, cy, kw in LEDS]
     readings = []
-    for label, cx, cy, kw in LEDS:
+    for label, cx, cy, kw in leds:
         r, g, b = region_rgb(img, cx, cy)
         on = r > ON_THRESHOLD
         readings.append((label, cx, cy, on))
         print(f"  {label:>7} @ ({cx},{cy}):  R={r:6.1f}  G={g:6.1f}  B={b:6.1f}  -> {'ON' if on else 'off'}")
     print(f"  threshold R > {ON_THRESHOLD}")
     if all(abs(r - g) < 10 and abs(r - b) < 10 for r, g, b in
-           (region_rgb(img, cx, cy) for _, cx, cy, _ in LEDS)):
+           (region_rgb(img, cx, cy) for _, cx, cy, _ in leds)):
         print("  NOTE: R≈G≈B in all regions — camera may be in night/IR (greyscale) mode.")
 
     # Full frame
