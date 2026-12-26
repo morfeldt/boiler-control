@@ -7,10 +7,11 @@ retroactively correct its duty-based peak estimates with real measurements.
 
 Run as a systemd service — see furnace-monitor.service.
 
-LED positions (in -90° rotated TAPO C200 frame, calibrated 2026-11-14):
-  9 kW:    (524, 1149)
-  4.5 kW:  (549, 1159)
-  2.25 kW: (571, 1170)
+LED positions (in -90° rotated TAPO C200 frame, recalibrated 2026-12-26 after
+the camera was bumped ~48 px; original 2026-11-14 positions in parentheses):
+  9 kW:    (572, 1147)   (524, 1149)
+  4.5 kW:  (597, 1157)   (549, 1159)
+  2.25 kW: (619, 1168)   (571, 1170)
 
 Calibration thresholds (R channel, 6-pixel radius sample):
   ON:  R ≈ 213  |  OFF: R ≈ 84–92  |  Threshold: 150
@@ -45,9 +46,9 @@ QUARTER_LOOKAHEAD_SECS = 60
 # (label, center_x, center_y, kW) — ordered highest to lowest so the first
 # lit LED found wins (boiler steps: only one element active at a time).
 LEDS = [
-    ("9kW",    524, 1149, 9.0),
-    ("4.5kW",  549, 1159, 4.5),
-    ("2.25kW", 571, 1170, 2.25),
+    ("9kW",    572, 1147, 9.0),
+    ("4.5kW",  597, 1157, 4.5),
+    ("2.25kW", 619, 1168, 2.25),
 ]
 
 logging.basicConfig(
