@@ -11,6 +11,10 @@ PRICE_ZONE  = "SE3"   # SE1, SE2, SE3, or SE4 (Swedish bidding zones)
 # Scheduling: the boiler is ON by default. We turn it OFF during the
 # most expensive quarters, subject to the constraints below.
 OFF_QUARTERS_TARGET     = 64   # Target 15-min periods/day to turn off (64 ≈ 16h)
+CHEAP_PRICE_ON_SEK      = 0.15 # Spot price (SEK/kWh, excl. VAT) at or below which a quarter is
+                                # never scheduled OFF and heats at the full duty cap (also in the
+                                # peak window, capped at the peak-window duty). Near-free/negative
+                                # quarters: comfort over shifting. Ranking only applies above this.
 MAX_CONSEC_OFF_QUARTERS = 2    # Max consecutive off quarters — only used as fallback
                                 # when the boiler temp sensor is unavailable (2 ≈ 30 min)
 

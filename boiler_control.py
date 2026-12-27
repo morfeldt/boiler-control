@@ -47,7 +47,7 @@ from pathlib import Path
 from datetime import datetime, date
 
 from config import (
-    PRICE_ZONE, OFF_QUARTERS_TARGET, MAX_CONSEC_OFF_QUARTERS,
+    PRICE_ZONE, OFF_QUARTERS_TARGET, MAX_CONSEC_OFF_QUARTERS, CHEAP_PRICE_ON_SEK,
     BOILER_SHELLY_IP,
     HT_SHELLY_IP, HT_SHELLY_GEN,
     CLOUD_AUTH_KEY, CLOUD_SERVER, HT_DEVICE_ID,
@@ -143,6 +143,10 @@ def build_off_schedule(prices: list[dict], use_consec_constraint: bool) -> set[s
       Greedy with run-length constraint — never more than MAX_CONSEC_OFF_QUARTERS
       consecutive OFF quarters. This is the fallback proxy for hot-water safety.
 
+    Quarters priced at or below CHEAP_PRICE_ON_SEK are never scheduled OFF and
+    are not replaced by other quarters, so a cheap day simply has fewer OFF
+    quarters. Days with ≤ 32 such quarters are unaffected (they're ON anyway).
+
     NOTE: Schedule is computed per calendar day. An OFF period ending late and
     one starting early the next day are counted separately, so the real
     contiguous off-time across midnight may exceed MAX_CONSEC_OFF_QUARTERS.
@@ -157,6 +161,8 @@ def build_off_schedule(prices: list[dict], use_consec_constraint: bool) -> set[s
     for idx in candidates:
         if off_count >= OFF_QUARTERS_TARGET:
             break
+        if chrono[idx]["SEK_per_kWh"] <= CHEAP_PRICE_ON_SEK:
+            break   # sorted descending: everything from here on is cheap too
         is_off[idx] = True
         if use_consec_constraint:
             run = 1
@@ -1124,8 +1130,9 @@ def main() -> None:
         and now.timestamp() < state["duty_boost_expiry"]
         and not away_transition
     )
-    if duty_boost_active:
-        slow_reheat_duty = effective_duty
+    cheap_price = price <= CHEAP_PRICE_ON_SEK
+    if duty_boost_active or cheap_price:
+        slow_reheat_duty = effective_duty   # full cap: boost, or near-free quarter
     else:
         price_duty       = price_scaled_duty(price, prices, SLOW_REHEAT_MIN_DUTY, effective_duty)
         feed_floor       = feed_scaled_min_duty(raw_feed, SLOW_REHEAT_MIN_DUTY, effective_duty)
@@ -1258,6 +1265,20 @@ def main() -> None:
             boiler_on = True
             reasons.append(f"frost guard ({indoor_temp:.1f}°C < {FROST_GUARD_C}°C)")
 
+        elif peak and not duty_boost_active and cheap_price and (
+            not boiler_temp_available or corrected_boiler_temp >= SLOW_REHEAT_TRIGGER_C
+        ):
+            # Peak window but near-free price: heat anyway, capped at the duty
+            # derived from this month's highest peak-window hour so the
+            # högbelastningsavgift peak cannot grow.
+            boiler_on   = True
+            slow_reheat = True
+            reheat_duty = peak_window_effective_duty
+            reasons.append(
+                f"peak window cheap price ON ({price:.3f} ≤ {CHEAP_PRICE_ON_SEK:.2f} SEK/kWh, "
+                f"{reheat_duty:.0%} duty)"
+            )
+
         elif peak and not duty_boost_active and (
             not boiler_temp_available or corrected_boiler_temp >= SLOW_REHEAT_TRIGGER_C
         ):
@@ -1297,6 +1318,9 @@ def main() -> None:
             if duty_boost_active:
                 reheat_duty = effective_duty
                 boost_tag   = " [BOOST]"
+            elif cheap_price:
+                reheat_duty = peak_window_effective_duty
+                boost_tag   = " [cheap]"
             else:
                 pw_price    = price_scaled_duty(price, prices, SLOW_REHEAT_MIN_DUTY, peak_window_effective_duty)
                 pw_feed     = feed_scaled_min_duty(raw_feed, SLOW_REHEAT_MIN_DUTY, peak_window_effective_duty)
@@ -1315,7 +1339,7 @@ def main() -> None:
             slow_reheat = True
             reheat_duty = slow_reheat_duty
             mode_label  = "transition warm-up" if away_transition else "slow reheat"
-            boost_tag   = " [BOOST]" if duty_boost_active else ""
+            boost_tag   = " [BOOST]" if duty_boost_active else " [cheap]" if cheap_price else ""
             reasons.append(
                 f"{mode_label}{boost_tag} {corrected_boiler_temp:.1f}°C < {SLOW_REHEAT_TRIGGER_C}°C, "
                 f"{reheat_duty:.0%} duty"
@@ -1331,6 +1355,11 @@ def main() -> None:
                 reasons.append(f"normal operation [BOOST] ({effective_duty:.0%} duty)")
             elif scheduled_off:
                 reasons.append("scheduled off (expensive period)")
+            elif cheap_price:
+                reasons.append(
+                    f"cheap price ON ({price:.3f} ≤ {CHEAP_PRICE_ON_SEK:.2f} SEK/kWh, "
+                    f"{effective_duty:.0%} duty)"
+                )
             elif effective_duty < 1.0:
                 reasons.append(f"normal operation ({effective_duty:.0%} duty)")
             else:
