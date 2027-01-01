@@ -253,6 +253,8 @@ it lasts, and once when it clears. Alerts:
 - 0 kW measured for 2 h of quarters in which the boiler was commanded ON below
   `SLOW_REHEAT_TRIGGER_C` (camera moved in the dark, overheat cutout, fuse)
 - No fresh furnace data for 2 h (service stopped, camera/go2rtc offline)
+- Alerts from the server's own health checks (`SERVER_HEALTH_FILE`): backup, temperatures,
+  disk and services. Set it to `None` in `config.py` if that service is not installed
 
 Thresholds: `NO_POWER_ALERT_QUARTERS` and `FURNACE_STALE_ALERT_QUARTERS` in
 `config.py`; the LED-search ones at the top of `furnace_monitor.py`.

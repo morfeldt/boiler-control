@@ -115,6 +115,11 @@ NO_POWER_ALERT_QUARTERS      = 8
 # Furnace data stale: quarters in a row without fresh furnace_monitor data
 # (service stopped, camera/go2rtc offline). 8 ≈ 2 h.
 FURNACE_STALE_ALERT_QUARTERS = 8
+# Server health (backup, temperatures, disk, services): written every 5 min by
+# server-health.timer on the server. Its alerts are forwarded like the ones above.
+# None = no such service on this computer.
+SERVER_HEALTH_FILE           = "/run/server-health/alerts.json"
+SERVER_HEALTH_STALE_MINS     = 30
 
 # --- Site-specific settings (IPs, credentials, location) ---
 # Imported from local.py which is gitignored and stays on the Pi.

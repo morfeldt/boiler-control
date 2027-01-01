@@ -66,6 +66,7 @@ from config import (
     SERVER_HEARTBEAT_URL, SERVER_HEARTBEAT_TOKEN,
     STATE_FILE, LOG_FILE, SCHEDULE_FILE, FURNACE_POWER_FILE, THERMAL_CALIB_LOG,
     NO_POWER_ALERT_QUARTERS, FURNACE_STALE_ALERT_QUARTERS,
+    SERVER_HEALTH_FILE, SERVER_HEALTH_STALE_MINS,
 )
 
 logging.basicConfig(
@@ -714,6 +715,28 @@ def apply_furnace_correction(state: dict, now: datetime) -> float | None:
     return None
 
 
+def read_server_health(now: datetime) -> list[str]:
+    """
+    Alerts from server_health.py. If its file is missing or old, that is an alert
+    too - except right after a reboot, when it may not have run yet.
+    Notification-only: never raises, so it cannot affect boiler control.
+    """
+    if not SERVER_HEALTH_FILE:
+        return []
+    try:
+        data = json.loads(Path(SERVER_HEALTH_FILE).read_text())
+        if now.timestamp() - float(data["time"]) <= SERVER_HEALTH_STALE_MINS * 60:
+            return [str(a) for a in data["alerts"]]
+    except Exception:
+        pass
+    try:
+        if float(Path("/proc/uptime").read_text().split()[0]) < SERVER_HEALTH_STALE_MINS * 60:
+            return []
+    except Exception:
+        pass
+    return ["Server: the health checks are not running. Check: systemctl status server-health.timer"]
+
+
 def update_health_alerts(state: dict, now: datetime) -> list[str]:
     """
     Power-measurement health checks, run once per quarter. Returns the active
@@ -724,6 +747,7 @@ def update_health_alerts(state: dict, now: datetime) -> list[str]:
     - No power for NO_POWER_ALERT_QUARTERS measured quarters in a row in which
       power was expected (state["power_expect"], written at the end of the
       previous run). Any measured draw > 0 resets the count.
+    - Alerts from the server's own health checks (read_server_health).
     """
     alerts: list[str] = []
     furnace = None
@@ -770,6 +794,8 @@ def update_health_alerts(state: dict, now: datetime) -> list[str]:
             f"was commanded ON below {SLOW_REHEAT_TRIGGER_C:.0f}°C. Camera moved in the dark, "
             "furnace overheat cutout tripped, or a fuse?"
         )
+
+    alerts += read_server_health(now)
 
     if alerts != state.get("active_alerts", []):
         if alerts:
